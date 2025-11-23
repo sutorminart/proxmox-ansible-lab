@@ -1,0 +1,9 @@
+# Ansible secrets and inventory
+inventory.ini
+*.pem
+id_ed25519
+id_ed25519.pub
+
+# Temporary files
+*.retry
+.ipv4_address

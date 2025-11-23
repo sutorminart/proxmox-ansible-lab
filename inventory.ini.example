@@ -1,0 +1,8 @@
+[proxmox]
+pve1 ansible_host=192.168.0.10 ansible_user=root
+
+[proxmox:vars]
+prox_user=root@pam
+prox_token_id=ansible
+prox_token_secret=YOUR_SECRET_HERE  <-- Заглушка
+my_ssh_key=ssh-ed25519 AAAA...      <-- Заглушка

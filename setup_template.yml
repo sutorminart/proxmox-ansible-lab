@@ -1,0 +1,46 @@
+---
+- name: Prepare Ubuntu Cloud Template
+  hosts: proxmox
+  gather_facts: false
+  vars:
+    template_id: 9000
+    image_name: "ubuntu-24.04-server-cloudimg-amd64.img"
+    image_url: "https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img"
+
+  tasks:
+    - name: Download Ubuntu Cloud Image directly to Proxmox
+      get_url:
+        url: "{{ image_url }}"
+        dest: "/var/lib/vz/template/iso/{{ image_name }}"
+        mode: '0644'
+
+    - name: Install libguestfs-tools (needed for customizing image if required later)
+      apt:
+        name: libguestfs-tools
+        state: present
+
+    - name: Destroy existing template if it exists (Clean slate)
+      command: "qm destroy {{ template_id }}"
+      ignore_errors: true # Игнорируем ошибку, если шаблона еще нет
+
+    - name: Create VM for Template
+      command: >
+        qm create {{ template_id }}
+        --name "ubuntu-24-cloud-template"
+        --memory 2048
+        --cores 2 --cpu host
+        --net0 virtio,bridge=vmbr0
+        --agent 1
+
+    - name: Import Disk
+      command: "qm importdisk {{ template_id }} /var/lib/vz/template/iso/{{ image_name }} local-lvm"
+
+    - name: Configure VM Hardware (Scsi, CloudInit, Boot)
+      shell: |
+        qm set {{ template_id }} --scsihw virtio-scsi-pci --scsi0 local-lvm:vm-{{ template_id }}-disk-0
+        qm set {{ template_id }} --ide2 local-lvm:cloudinit
+        qm set {{ template_id }} --boot c --bootdisk scsi0
+        qm set {{ template_id }} --serial0 socket --vga std
+
+    - name: Convert to Template
+      command: "qm template {{ template_id }}"

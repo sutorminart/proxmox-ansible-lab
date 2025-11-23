@@ -1,0 +1,106 @@
+---
+- name: Deploy VM from Template
+  hosts: proxmox
+  gather_facts: false
+  vars:
+    # new_vmid: 105
+    # new_vm_name: "ubuntu-ansible-test"
+    # new_vm_ip: "192.168.0.105" # Статический IP для надежности
+    new_vmid: 106
+    new_vm_name: "docker-server"
+    new_vm_ip: "192.168.0.106" # Статический IP для надежности
+
+  tasks:
+    - name: Clone Template
+      community.proxmox.proxmox_kvm:
+        api_host: "{{ ansible_host }}"
+        api_user: "{{ prox_user }}"
+        api_token_id: "{{ prox_token_id }}"
+        api_token_secret: "{{ prox_token_secret}}"
+        node: "serv1"
+        # vmid: "{{ new_vmid }}"
+        clone: "ubuntu-24-cloud-template"
+        newid: "{{ new_vmid }}"
+        full: yes
+        timeout: 600
+        name: "{{ new_vm_name }}"
+        
+        # Железо
+        cores: 4
+        sockets: 1
+        cpu: host
+        memory: 4096
+        
+        # Сеть и IP
+        storage: "local-lvm"
+        ciuser: "admin_home"
+        cipassword: "Password123"
+        sshkeys: "{{ my_ssh_key | urlencode }}"
+        ipconfig:
+          ipconfig0: "ip={{ new_vm_ip }}/24,gw=192.168.0.1"
+        
+        state: present
+      register: vm_info
+
+    # Принудительно прописываем настройки Cloud-Init через консоль
+    - name: Force Cloud-Init settings via QM command
+      shell: >
+        qm set {{ new_vmid }}
+        --ciuser admin_home
+        --cipassword "Password123"
+        --ipconfig0 ip={{ new_vm_ip }}/24,gw=192.168.0.1
+        --sshkeys /root/ansible-project/id_ed25519.pub
+      # Примечание: файл .pub должен лежать на сервере. 
+      # Если его нет, уберите строку --sshkeys пока что.
+
+    - name: Regenerate Cloud-Init Image
+      command: "qm cloudinit update {{ new_vmid }}"
+
+    - name: Start the new VM explicitly
+      community.proxmox.proxmox_kvm:
+        api_host: "{{ ansible_host }}"
+        api_user: "{{ prox_user }}"
+        api_token_id: "{{ prox_token_id }}"
+        api_token_secret: "{{ prox_token_secret }}"
+        node: "serv1"
+        vmid: "{{ new_vmid }}" # <--- Явно указываем ID 105
+        state: started         # <--- Теперь запускаем
+        timeout: 300
+
+    - name: Wait for SSH to become available
+      wait_for:
+        port: 22
+        host: "{{ new_vm_ip }}" # Ждем подключения по IP
+        search_regex: OpenSSH
+        delay: 5
+        timeout: 120
+      delegate_to: localhost
+
+    - name: Add new host to inventory dynamically
+      add_host:
+        name: "{{ new_vm_ip }}"
+        groups: new_vm_group
+        ansible_user: admin_home
+        # Указываем ключ явно, чтобы не было путаницы с root-ключом
+        ansible_ssh_private_key_file: /root/ansible-project/id_ed25519
+        ansible_ssh_common_args: '-o StrictHostKeyChecking=no' # Игнорируем проверку "нового" хоста
+
+# ВТОРОЙ ПЛЕЙ: Настройка новой машины
+- name: Configure New Ubuntu
+  hosts: new_vm_group
+  become: true
+  tasks:
+    - name: Wait for target connection to be usable
+      wait_for_connection:
+        delay: 5
+        timeout: 60
+
+    - name: Install packages
+      apt:
+        name:
+          - qemu-guest-agent
+          - curl
+          - htop
+          - git
+        state: present
+        update_cache: yes
